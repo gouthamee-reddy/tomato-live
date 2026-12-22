@@ -1,15 +1,38 @@
-const express = require("express");
+require("dotenv").config();
 
+const express = require("express");
+const prisma = require("./src/config/db");
+const authRoutes = require("./src/routes/auth.routes");
+const evalRoutes = require("./src/routes/eval.routes");
 const app = express();
 
 app.use(express.json());
-
+app.use("/api/auth", authRoutes);
+app.use("/api/eval", evalRoutes);
 const PORT = process.env.PORT || 3000;
 
 app.get("/", (req, res) => {
     res.json({
         message: "Tomato Live Backend is running!"
     });
+});
+
+app.get("/api/health", async (req, res) => {
+    try {
+        await prisma.$queryRaw`SELECT 1`;
+
+        res.status(200).json({
+            status: "healthy",
+            database: "connected"
+        });
+    } catch (error) {
+    console.error("Database error:", error);
+
+    res.status(503).json({
+        status: "unhealthy",
+        database: "disconnected"
+    });
+}
 });
 
 app.listen(PORT, () => {
