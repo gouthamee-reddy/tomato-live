@@ -183,14 +183,5 @@ router.get("/me", authenticate, async (req, res) => {
         });
     }
 });
-router.get(
-    "/rider-test",
-    authenticate,
-    authorize("RIDER"),
-    (req, res) => {
-        return res.status(200).json({
-            message: "Rider access granted"
-        });
-    }
-);
+
 module.exports = router;
