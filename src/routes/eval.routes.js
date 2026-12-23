@@ -5,7 +5,9 @@ const { randomUUID, randomBytes } = require("crypto");
 const prisma = require("../config/db");
 const { generateToken } = require("../utils/jwt");
 const { hashPassword } = require("../utils/password");
-
+const {
+    updateRiderLocation
+} = require("../services/location.service");
 const router = express.Router();
 
 const actorSchema = z.object({
