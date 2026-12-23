@@ -4,11 +4,21 @@ const express = require("express");
 const prisma = require("./src/config/db");
 const authRoutes = require("./src/routes/auth.routes");
 const evalRoutes = require("./src/routes/eval.routes");
+const orderRoutes = require("./src/routes/order.routes");
+const paymentRoutes = require("./src/routes/payment.routes");
 const app = express();
 
-app.use(express.json());
+app.use(express.json({
+    verify: (req, res, buffer) => {
+        if (req.originalUrl.split("?")[0] === "/api/payments/webhook") {
+            req.rawBody = Buffer.from(buffer);
+        }
+    }
+}));
 app.use("/api/auth", authRoutes);
 app.use("/api/eval", evalRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/payments", paymentRoutes);
 const PORT = process.env.PORT || 3000;
 
 app.get("/", (req, res) => {
