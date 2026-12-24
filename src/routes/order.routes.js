@@ -4,7 +4,7 @@ const { isValidTransition } = require("../services/order-state.service");
 const prisma = require("../config/db");
 const { authenticate, authorize } = require("../middleware/auth.middleware");
 const { hashRequest } = require("../utils/hash");
-
+const { enqueueDispatch } = require("../queues/dispatch.queue");
 const router = express.Router();
 
 const orderSchema = z.object({
@@ -398,7 +398,24 @@ router.post("/:id/status", authenticate, async (req, res) => {
                 }
             });
         }
+        if (
+            updatedOrder.status === "READY" &&
+            updatedOrder.riderId === null
+        ) {
+            try {
+                await enqueueDispatch(updatedOrder.id);
 
+                console.log(
+                    `Dispatch queued for order ${updatedOrder.id}`
+                );
+
+            } catch (queueError) {
+                console.error(
+                    "Failed to enqueue dispatch:",
+                    queueError.message
+                );
+            }
+        }
         return res.status(200).json(formatOrder(updatedOrder));
 
     } catch (error) {

@@ -148,6 +148,15 @@ router.post("/actors", async (req, res) => {
                 data: restaurantRecords
             })
         ]);
+        await Promise.all(
+            riderRecords.map(rider =>
+                updateRiderLocation(
+                    rider.id,
+                    near.lat,
+                    near.lng
+                )
+            )
+        );
 
         return res.status(201).json(response);
 

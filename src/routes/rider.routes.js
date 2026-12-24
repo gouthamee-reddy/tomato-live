@@ -1,7 +1,7 @@
 const express = require("express");
 const { z } = require("zod");
-
 const prisma = require("../config/db");
+const { acceptOffer } = require("../services/offer.service");
 const {
     getRiderIdByUserId
 } = require("../services/rider.service");
@@ -70,6 +70,154 @@ router.post(
                 error: {
                     code: "INTERNAL_ERROR",
                     message: "Failed to update rider location"
+                }
+            });
+        }
+    }
+);
+router.get(
+    "/:id/offers",
+    authenticate,
+    authorize("RIDER"),
+
+    async (req, res) => {
+        try {
+            const riderId = await getRiderIdByUserId(
+                req.user.id
+            );
+
+            if (!riderId || riderId !== req.params.id) {
+                return res.status(403).json({
+                    error: {
+                        code: "FORBIDDEN",
+                        message: "You cannot access these offers"
+                    }
+                });
+            }
+
+            const offers = await prisma.offer.findMany({
+                where: {
+                    riderId,
+                    status: "PENDING",
+                    expiresAt: {
+                        gt: new Date()
+                    }
+                },
+
+                orderBy: {
+                    createdAt: "asc"
+                }
+            });
+
+            return res.status(200).json({
+                offers: offers.map(offer => ({
+                    offer_id: offer.id,
+                    order_id: offer.orderId,
+                    status: offer.status,
+                    expires_at: offer.expiresAt
+                }))
+            });
+
+        } catch (error) {
+            console.error(
+                "Get offers error:",
+                error.message
+            );
+
+            return res.status(500).json({
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Failed to retrieve offers"
+                }
+            });
+        }
+    }
+);
+router.post(
+    "/:id/offers/:offerId/accept",
+    authenticate,
+    authorize("RIDER"),
+
+    async (req, res) => {
+        try {
+            const riderId = await getRiderIdByUserId(
+                req.user.id
+            );
+
+            if (!riderId || riderId !== req.params.id) {
+                return res.status(403).json({
+                    error: {
+                        code: "FORBIDDEN",
+                        message: "You cannot accept this offer"
+                    }
+                });
+            }
+
+            const result = await acceptOffer(
+                req.params.offerId,
+                riderId
+            );
+
+            if (result.error) {
+
+                const errors = {
+                    OFFER_NOT_FOUND: {
+                        status: 404,
+                        message: "Offer does not exist"
+                    },
+                    FORBIDDEN: {
+                        status: 403,
+                        message: "Offer belongs to another rider"
+                    },
+                    OFFER_NOT_PENDING: {
+                        status: 409,
+                        message: "Offer is no longer pending"
+                    },
+                    OFFER_EXPIRED: {
+                        status: 409,
+                        message: "Offer has expired"
+                    },
+                    ORDER_UNAVAILABLE: {
+                        status: 409,
+                        message: "Order is no longer available"
+                    },
+                    RIDER_AT_CAPACITY: {
+                        status: 409,
+                        message: "Rider has reached maximum capacity"
+                    }
+                };
+
+                const error = errors[result.error];
+
+                return res.status(error.status).json({
+                    error: {
+                        code: result.error,
+                        message: error.message
+                    }
+                });
+            }
+
+            return res.status(200).json({
+                success: true,
+                message: "Offer accepted successfully",
+                order: {
+                    id: result.order.id,
+                    rider_id: result.order.riderId,
+                    status: result.order.status,
+                    assigned_at: result.order.assignedAt
+                }
+            });
+
+        } catch (error) {
+            console.error(
+                "Accept offer error:",
+                error.message
+            );
+
+            return res.status(500).json({
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Failed to accept offer"
                 }
             });
         }
