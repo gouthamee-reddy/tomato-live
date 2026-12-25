@@ -7,6 +7,7 @@ const evalRoutes = require("./src/routes/eval.routes");
 const orderRoutes = require("./src/routes/order.routes");
 const paymentRoutes = require("./src/routes/payment.routes");
 const riderRoutes = require("./src/routes/rider.routes");
+const supportRoutes = require("./src/routes/support.routes");
 const app = express();
 
 app.use(express.json({
@@ -21,6 +22,7 @@ app.use("/api/eval", evalRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/riders", riderRoutes);
+app.use("/api/support", supportRoutes);
 const PORT = process.env.PORT || 3000;
 
 app.get("/", (req, res) => {
