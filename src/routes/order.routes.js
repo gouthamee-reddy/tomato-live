@@ -6,7 +6,17 @@ const { authenticate, authorize } = require("../middleware/auth.middleware");
 const { hashRequest } = require("../utils/hash");
 const { enqueueDispatch } = require("../queues/dispatch.queue");
 const router = express.Router();
+const { calculateETA } = require("../services/eta.service");
+const { publishOrderEvent } = require("../services/event.service");
+const {
+    addConnection,
+    removeConnection,
+    sendEvent
+} = require("../services/sse.service");
 
+const {
+    getRiderLocation
+} = require("../services/location.service");
 const orderSchema = z.object({
     restaurant_id: z.string().uuid(),
     total: z.number().positive().max(9999999999.99)
@@ -416,6 +426,20 @@ router.post("/:id/status", authenticate, async (req, res) => {
                 );
             }
         }
+        publishOrderEvent(
+            updatedOrder.id,
+            "ORDER_STATUS_UPDATED",
+            {
+                previous_status: order.status,
+                status: updatedOrder.status,
+                order: formatOrder(updatedOrder)
+            }
+        ).catch(error => {
+            console.error(
+                "Status event publish failed:",
+                error.message
+            );
+        });
         return res.status(200).json(formatOrder(updatedOrder));
 
     } catch (error) {
@@ -429,5 +453,163 @@ router.post("/:id/status", authenticate, async (req, res) => {
         });
     }
 });
+router.get(
+    "/:id/track",
+    authenticate,
+
+    async (req, res) => {
+
+        const orderId = req.params.id;
+        let heartbeat;
+        let closed = false;
+
+        async function cleanup() {
+
+            closed = true;
+
+            clearInterval(heartbeat);
+
+            await removeConnection(orderId, res);
+        }
+
+        try {
+
+            const order = await prisma.order.findUnique({
+                where: { id: orderId },
+                include: {
+                    restaurant: true,
+                    rider: true
+                }
+            });
+
+            if (!order) {
+                return res.status(404).json({
+                    error: {
+                        code: "ORDER_NOT_FOUND",
+                        message: "Order does not exist"
+                    }
+                });
+            }
+
+            const { id, role } = req.user;
+
+            const allowed =
+                (role === "CUSTOMER" &&
+                    order.customerId === id) ||
+
+                (role === "RESTAURANT" &&
+                    order.restaurant.userId === id) ||
+
+                (role === "RIDER" &&
+                    order.rider?.userId === id) ||
+
+                role === "ADMIN";
+
+            if (!allowed) {
+                return res.status(403).json({
+                    error: {
+                        code: "FORBIDDEN",
+                        message: "You cannot track this order"
+                    }
+                });
+            }
+
+            res.setHeader(
+                "Content-Type",
+                "text/event-stream"
+            );
+
+            res.setHeader(
+                "Cache-Control",
+                "no-cache, no-transform"
+            );
+
+            res.setHeader(
+                "Connection",
+                "keep-alive"
+            );
+
+            res.setHeader(
+                "X-Accel-Buffering",
+                "no"
+            );
+
+            res.on("close", () => {
+                cleanup().catch(console.error);
+            });
+
+            res.flushHeaders();
+
+            await addConnection(orderId, res);
+
+            if (closed || res.destroyed) {
+                await cleanup();
+                return;
+            }
+
+            const latestOrder = await prisma.order.findUnique({
+                where: { id: orderId },
+                include: {
+                    restaurant: true
+                }
+            });
+
+            const riderLocation =
+                latestOrder.riderId &&
+                ["READY", "PICKED_UP"].includes(latestOrder.status)
+                    ? await getRiderLocation(latestOrder.riderId)
+                    : null;
+
+            if (closed || res.destroyed) {
+                await cleanup();
+                return;
+            }
+
+            sendEvent(res, {
+                type: "ORDER_SNAPSHOT",
+                order_id: orderId,
+                timestamp: new Date().toISOString(),
+                data: {
+                    order: formatOrder(latestOrder),
+                    rider_location: riderLocation,
+                    eta_minutes: calculateETA(
+                        latestOrder,
+                        riderLocation
+                    )
+                }
+            });
+
+            heartbeat = setInterval(() => {
+
+                if (!res.destroyed && !res.writableEnded) {
+
+                    res.write(": heartbeat\n\n");
+
+                }
+
+            }, 15000);
+
+        } catch (error) {
+
+            console.error(
+                "Tracking error:",
+                error.message
+            );
+
+            await cleanup().catch(console.error);
+
+            if (!res.headersSent) {
+                return res.status(500).json({
+                    error: {
+                        code: "INTERNAL_ERROR",
+                        message: "Unable to track order"
+                    }
+                });
+            }
+
+            res.end();
+        }
+    }
+);
 
 module.exports = router;

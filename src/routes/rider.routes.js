@@ -2,6 +2,8 @@ const express = require("express");
 const { z } = require("zod");
 const prisma = require("../config/db");
 const { acceptOffer } = require("../services/offer.service");
+const { calculateETA } = require("../services/eta.service");
+const { publishOrderEvent } = require("../services/event.service");
 const {
     getRiderIdByUserId
 } = require("../services/rider.service");
@@ -57,6 +59,44 @@ router.post(
                 lat,
                 lng
             );
+            prisma.order.findMany({
+                where: {
+                    riderId,
+                    status: {
+                        in: ["READY", "PICKED_UP"]
+                    }
+                },
+                include: {
+                    restaurant: true
+                }
+            }).then(async orders => {
+
+                await Promise.all(
+                    orders.map(order =>
+                        publishOrderEvent(
+                            order.id,
+                            "RIDER_LOCATION",
+                            {
+                                rider_id: riderId,
+                                lat: location.lat,
+                                lng: location.lng,
+                                last_seen: location.last_seen,
+                                eta_minutes: calculateETA(
+                                    order,
+                                    location
+                                )
+                            }
+                        )
+                    )
+                );
+
+            }).catch(error => {
+                console.error(
+                    "Location event publish failed:",
+                    error.message
+                );
+            });
+
 
             return res.status(200).json(location);
 
@@ -196,7 +236,20 @@ router.post(
                     }
                 });
             }
-
+            publishOrderEvent(
+                result.order.id,
+                "RIDER_ASSIGNED",
+                {
+                    rider_id: result.order.riderId,
+                    status: result.order.status,
+                    assigned_at: result.order.assignedAt
+                }
+            ).catch(error => {
+                console.error(
+                    "Assignment event publish failed:",
+                    error.message
+                );
+            });
             return res.status(200).json({
                 success: true,
                 message: "Offer accepted successfully",
