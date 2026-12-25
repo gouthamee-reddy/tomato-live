@@ -1,4 +1,5 @@
 const express = require("express");
+const { rateLimit } = require("express-rate-limit");
 const { z } = require("zod");
 const { randomUUID, randomBytes } = require("crypto");
 
@@ -9,7 +10,22 @@ const {
     updateRiderLocation
 } = require("../services/location.service");
 const router = express.Router();
+const evalLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: Number(process.env.EVAL_RATE_LIMIT || 10),
 
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+
+    handler: (req, res) => {
+        return res.status(429).json({
+            error: {
+                code: "EVAL_RATE_LIMIT_EXCEEDED",
+                message: "Too many actor creation requests. Try again later."
+            }
+        });
+    }
+});
 const actorSchema = z.object({
     riders: z.number().int().min(0).max(1000),
     restaurants: z.number().int().min(0).max(1000),
@@ -23,7 +39,7 @@ const actorSchema = z.object({
     rider_capacity: z.number().int().min(1).max(10).default(2)
 }).strict();
 
-router.post("/actors", async (req, res) => {
+router.post("/actors", evalLimiter, async (req, res) =>  {
     if (process.env.EVAL_ENABLED !== "true") {
         return res.status(404).json({
             error: {
