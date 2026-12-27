@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from "react";
 import {
     Utensils, ShoppingBag, MapPin, LogOut,
     CreditCard, RefreshCw, Clock, CheckCircle,
-    AlertCircle, ChefHat, Loader2
+    AlertCircle, ChefHat, Loader2, ShoppingCart, X
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
@@ -37,6 +37,9 @@ export default function CustomerDashboard() {
     const [restaurants, setRestaurants] = useState([]);
     const [orders, setOrders] = useState([]);
     const [selected, setSelected] = useState(null);
+    const [cart, setCart] = useState(null);
+    const [checkoutOrder, setCheckoutOrder] = useState(null);
+    const [paymentComplete, setPaymentComplete] = useState(false);
     const [trackingOrder, setTrackingOrder] = useState(null);
 
     const [total, setTotal] = useState("350");
@@ -130,7 +133,7 @@ export default function CustomerDashboard() {
             setError("");
             setSuccess("");
 
-            await api.post("/orders", payload, {
+            const response = await api.post("/orders", payload, {
                 headers: {
                     "Idempotency-Key": orderAttempt.current.key
                 }
@@ -138,9 +141,17 @@ export default function CustomerDashboard() {
 
             orderAttempt.current = null;
 
+            setCheckoutOrder({
+                ...response.data,
+                restaurant_name: selected.name,
+                restaurant_id: selected.id,
+                total: Number(total)
+            });
+            setPaymentComplete(false);
+            setCart(null);
             setSelected(null);
             setSuccess(
-                "Order placed successfully! Complete demo payment below."
+                "Order created. Complete payment to confirm."
             );
 
             await loadOrders();
@@ -167,6 +178,9 @@ export default function CustomerDashboard() {
             await api.post(`/payments/demo/${orderId}`);
 
             setSuccess("Demo payment successful!");
+            if (checkoutOrder?.id === orderId) {
+                setPaymentComplete(true);
+            }
 
             await loadOrders();
 
@@ -233,7 +247,22 @@ export default function CustomerDashboard() {
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-3">
+                        <button
+                            onClick={() => {
+                                setError("");
+                                if (cart) setSelected(cart);
+                            }}
+                            className="relative p-2 text-red-600"
+                            aria-label="View cart"
+                        >
+                            <ShoppingCart size={24} />
+                            {cart && (
+                                <span className="absolute -top-1 -right-1 bg-red-600 text-white text-xs rounded-full px-1.5">
+                                    1
+                                </span>
+                            )}
+                        </button>
                         <span className="hidden sm:block text-sm font-medium">
                             {user?.name}
                         </span>
@@ -249,7 +278,7 @@ export default function CustomerDashboard() {
                 </div>
             </header>
 
-            <main className="max-w-7xl mx-auto p-5 space-y-8">
+            <main className="max-w-7xl mx-auto p-5 space-y-8 pb-32">
 
                 {/* Hero */}
 
@@ -398,13 +427,15 @@ export default function CustomerDashboard() {
 
                                         <button
                                             onClick={() => {
-                                                setSelected(restaurant);
+                                                if (cart && cart.id !== restaurant.id &&
+    !window.confirm("Replace your current cart?")) return;
+                                                setCart(restaurant);
                                                 setError("");
                                                 setSuccess("");
                                             }}
                                             className="mt-5 w-full bg-red-600 hover:bg-red-700 text-white rounded-xl py-3 font-medium"
                                         >
-                                            Place Order
+                                            Add to Cart
                                         </button>
 
                                     </div>
@@ -588,7 +619,126 @@ export default function CustomerDashboard() {
                 />
             )}
 
-            {/* Order Placement Modal */}
+            {cart && !selected && !checkoutOrder && (
+    <div className="fixed bottom-0 left-0 right-0 z-40 bg-white border-t shadow-lg p-3">
+        <div className="max-w-lg mx-auto flex items-center gap-3">
+            <button
+                onClick={() => {
+                    setError("");
+                    setSelected(cart);
+                }}
+                className="flex-1 bg-red-600 text-white rounded-xl p-4 font-semibold flex items-center justify-center gap-2"
+            >
+                <ShoppingCart size={20} />
+                View Cart (1)
+            </button>
+            <button
+                onClick={() => setCart(null)}
+                className="border rounded-xl p-4"
+                aria-label="Remove cart"
+            >
+                <X size={20} />
+            </button>
+        </div>
+    </div>
+)}
+
+{checkoutOrder && (
+    <div className="fixed inset-0 bg-black/60 z-[100] flex items-end sm:items-center justify-center sm:p-4">
+        <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-w-md p-6 max-h-[95dvh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-5">
+                <h2 className="text-2xl font-bold">
+                    {paymentComplete ? "Order Confirmed" : "Checkout"}
+                </h2>
+                <button
+                    disabled={paying !== null}
+                    onClick={() => setCheckoutOrder(null)}
+                    aria-label="Close checkout"
+                >
+                    <X size={24} />
+                </button>
+            </div>
+
+            {paymentComplete ? (
+                <div className="text-center space-y-4">
+                    <CheckCircle size={64} className="mx-auto text-green-600" />
+                    <h3 className="text-xl font-bold text-green-600">
+                        Payment Successful!
+                    </h3>
+                    <p>{checkoutOrder.restaurant_name}</p>
+                    <p className="text-2xl font-bold">
+                        {money(checkoutOrder.total)}
+                    </p>
+                    <p className="text-sm text-gray-500">
+                        Order #{checkoutOrder.id.slice(0, 8)}
+                    </p>
+                    <button
+                        onClick={() => {
+                            const order = orders.find(
+                                o => o.id === checkoutOrder.id
+                            );
+                            if (order) {
+                                setTrackingOrder(order);
+                                setCheckoutOrder(null);
+                            } else {
+                                loadOrders().catch(err =>
+                                    setError(errorMessage(err))
+                                );
+                            }
+                        }}
+                        className="w-full bg-red-600 text-white rounded-xl p-4 font-semibold"
+                    >
+                        Track Order
+                    </button>
+                    <button
+                        onClick={() => setCheckoutOrder(null)}
+                        className="w-full border rounded-xl p-3"
+                    >
+                        Continue Browsing
+                    </button>
+                </div>
+            ) : (
+                <div className="space-y-5">
+                    <div className="bg-gray-50 rounded-xl p-4">
+                        <p className="font-semibold">
+                            {checkoutOrder.restaurant_name}
+                        </p>
+                        <p className="text-sm text-gray-500 mt-1">
+                            Total payable
+                        </p>
+                        <p className="text-3xl font-bold mt-2">
+                            {money(checkoutOrder.total)}
+                        </p>
+                    </div>
+
+                    <div className="border border-red-200 bg-red-50 rounded-xl p-4">
+                        <div className="flex gap-2 items-center font-semibold">
+                            <CreditCard size={22} />
+                            Demo Payment
+                        </div>
+                        <p className="text-sm text-gray-500 mt-2">
+                            No real money will be charged.
+                        </p>
+                    </div>
+
+                    {error && (
+                        <p className="text-red-600 text-sm">{error}</p>
+                    )}
+
+                    <button
+                        disabled={paying !== null}
+                        onClick={() => payOrder(checkoutOrder.id)}
+                        className="w-full bg-red-600 text-white rounded-xl p-4 font-semibold disabled:opacity-50"
+                    >
+                        {paying ? "Processing..." : "Complete Payment"}
+                    </button>
+                </div>
+            )}
+        </div>
+    </div>
+)}
+
+{/* Order Placement Modal */}
 
             {selected && (
 
@@ -597,7 +747,7 @@ export default function CustomerDashboard() {
                     <div className="bg-white rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
 
                         <h2 className="text-2xl font-bold">
-                            Place Order
+                            My Cart
                         </h2>
 
                         <p className="text-gray-500 mt-1">
@@ -611,7 +761,7 @@ export default function CustomerDashboard() {
 
                             <div>
                                 <label className="text-sm font-medium">
-                                    Order amount (₹)
+                                    Order amount (â‚¹)
                                 </label>
 
                                 <input
@@ -700,7 +850,7 @@ export default function CustomerDashboard() {
                                 >
                                     {placing
                                         ? "Placing..."
-                                        : "Confirm Order"}
+                                        : "Proceed to Pay"}
                                 </button>
 
                             </div>
