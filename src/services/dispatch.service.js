@@ -35,6 +35,7 @@ async function findEligibleRiders(
         },
         select: {
             id: true,
+            isOnline: true,
             capacity: true,
             activeCount: true
         }
@@ -49,6 +50,7 @@ async function findEligibleRiders(
             const rider = riderMap.get(candidate.rider_id);
 
             return rider &&
+                rider.isOnline &&
                 rider.activeCount < rider.capacity;
         })
         .map(candidate => {

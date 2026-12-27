@@ -1,16 +1,5 @@
 
 import { useEffect, useState } from "react";
-import {
-    MapContainer,
-    TileLayer,
-    Marker,
-    Popup,
-    Polyline,
-    useMap
-} from "react-leaflet";
-
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
 
 import { fetchEventSource } from "@microsoft/fetch-event-source";
 
@@ -19,39 +8,14 @@ import {
     WifiOff, X, CheckCircle
 } from "lucide-react";
 
+import RoadMap from "./RoadMap";
+import useOrderRoadRoute from "../hooks/useOrderRoadRoute";
+import useRoadInterpolatedLocation from "../hooks/useRoadInterpolatedLocation";
+
 const API_URL = (
     import.meta.env.VITE_API_URL ||
     "http://localhost:3000/api"
 ).replace(/\/$/, "");
-
-function createIcon(emoji, color) {
-    return L.divIcon({
-        className: "",
-        html: `
-            <div style="
-                background: ${color};
-                width: 42px;
-                height: 42px;
-                border-radius: 50%;
-                border: 3px solid white;
-                box-shadow: 0 3px 10px #0004;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-size: 22px;
-            ">
-                ${emoji}
-            </div>
-        `,
-        iconSize: [42, 42],
-        iconAnchor: [21, 21],
-        popupAnchor: [0, -22]
-    });
-}
-
-const restaurantIcon = createIcon("🍽️", "#dc2626");
-const customerIcon = createIcon("🏠", "#2563eb");
-const riderIcon = createIcon("🛵", "#16a34a");
 
 const STATUS_LABELS = {
     PLACED: "Order placed",
@@ -70,53 +34,20 @@ const STEPS = [
     "DELIVERED"
 ];
 
-function getPosition(lat, lng) {
-    if (lat == null || lng == null) return null;
-
-    const a = Number(lat);
-    const b = Number(lng);
-
-    return Number.isFinite(a) &&
-        Number.isFinite(b) &&
-        Math.abs(a) <= 90 &&
-        Math.abs(b) <= 180
-        ? [a, b]
-        : null;
-}
-
-function FitMap({ positions }) {
-    const map = useMap();
-    const key = JSON.stringify(positions);
-
-    useEffect(() => {
-        const points = JSON.parse(key);
-
-        map.invalidateSize();
-
-        if (points.length > 1) {
-            map.fitBounds(points, {
-                padding: [45, 45],
-                maxZoom: 16
-            });
-        } else if (points.length === 1) {
-            map.setView(points[0], 15);
-        }
-    }, [map, key]);
-
-    return null;
-}
-
 export default function LiveTracking({
     order,
     restaurant,
-    onClose
+    onClose,
+    audience = "customer"
 }) {
     const [status, setStatus] = useState(order.status);
     const [riderId, setRiderId] = useState(order.rider_id);
     const [riderLocation, setRiderLocation] = useState(null);
     const [eta, setEta] = useState(null);
+    const [pickupEta, setPickupEta] = useState(null);
     const [connection, setConnection] = useState("Connecting");
     const [lastUpdate, setLastUpdate] = useState(null);
+    const [clock, setClock] = useState(0);
     const [error, setError] = useState("");
 
     useEffect(() => {
@@ -186,7 +117,9 @@ export default function LiveTracking({
 
                             const data = event.data || {};
 
-                            setLastUpdate(new Date());
+                            setLastUpdate(
+                                new Date(event.timestamp || Date.now())
+                            );
 
                             switch (event.type) {
                                 case "ORDER_SNAPSHOT":
@@ -196,6 +129,9 @@ export default function LiveTracking({
                                         data.rider_location || null
                                     );
                                     setEta(data.eta_minutes ?? null);
+                                    setPickupEta(
+                                        data.eta_to_restaurant_minutes ?? null
+                                    );
                                     break;
 
                                 case "RIDER_ASSIGNED":
@@ -206,19 +142,30 @@ export default function LiveTracking({
                                 case "RIDER_LOCATION":
                                     setRiderLocation({
                                         lat: data.lat,
-                                        lng: data.lng
+                                        lng: data.lng,
+                                        last_seen:
+                                            data.last_seen ??
+                                            Date.parse(event.timestamp)
                                     });
                                     setEta(data.eta_minutes ?? null);
+                                    setPickupEta(
+                                        data.eta_to_restaurant_minutes ?? null
+                                    );
                                     break;
 
                                 case "ORDER_STATUS_UPDATED":
                                     setStatus(data.status);
+
+                                    if (data.status !== "READY") {
+                                        setPickupEta(null);
+                                    }
 
                                     if (
                                         ["DELIVERED", "CANCELLED"]
                                             .includes(data.status)
                                     ) {
                                         setEta(null);
+                                        setPickupEta(null);
                                         setRiderLocation(null);
                                         setConnection("Completed");
                                         stopped = true;
@@ -237,6 +184,7 @@ export default function LiveTracking({
                                     .includes(data.order.status)
                             ) {
                                 setEta(null);
+                                setPickupEta(null);
                                 setRiderLocation(null);
                                 setConnection("Completed");
                                 stopped = true;
@@ -280,35 +228,61 @@ export default function LiveTracking({
         };
     }, [order.id]);
 
-    const restaurantPosition = getPosition(
-        restaurant?.latitude,
-        restaurant?.longitude
-    );
-
-    const customerPosition = getPosition(
-        order.delivery_lat,
-        order.delivery_lng
-    );
-
-    const riderPosition = getPosition(
-        riderLocation?.lat,
-        riderLocation?.lng
-    );
-
-    const positions = [
-        restaurantPosition,
-        customerPosition,
-        riderPosition
-    ].filter(Boolean);
-
-    const targetPosition =
-        status === "PICKED_UP"
-            ? customerPosition
-            : restaurantPosition;
-
     const currentStep = STEPS.indexOf(status);
 
     const finished = ["DELIVERED", "CANCELLED"].includes(status);
+    const {
+        route: roadRoute,
+        metrics: routeMetrics,
+        loading: routeLoading,
+        error: routeError,
+        retry: retryRoute
+    } = useOrderRoadRoute({
+        orderId: order.id,
+        status,
+        riderLocation,
+        enabled: Boolean(riderId) &&
+            !finished &&
+            !(audience === "restaurant" && status === "PICKED_UP")
+    });
+    const animatedLocation = useRoadInterpolatedLocation(
+        roadRoute,
+        riderLocation
+    );
+
+    const riderPosition = animatedLocation
+        ? [animatedLocation.lat, animatedLocation.lng]
+        : null;
+    const estimatedRouteMinutes = routeMetrics
+        ? Math.ceil(routeMetrics.remaining_duration_seconds / 60)
+        : null;
+    const estimatedRoadDistance = routeMetrics
+        ? (routeMetrics.remaining_distance_m / 1000).toFixed(1)
+        : null;
+
+    const locationLastSeen = riderLocation?.last_seen == null
+        ? null
+        : Number(riderLocation.last_seen);
+    const hasLocationTimestamp =
+        locationLastSeen !== null &&
+        Number.isFinite(locationLastSeen);
+    const locationIsStale =
+        audience === "restaurant" &&
+        riderPosition !== null &&
+        hasLocationTimestamp &&
+        clock - locationLastSeen >= 60000;
+
+    useEffect(() => {
+        if (audience !== "restaurant" || finished) {
+            return undefined;
+        }
+
+        const timer = setInterval(() => {
+            setClock(Date.now());
+        }, 15000);
+
+        return () => clearInterval(timer);
+    }, [audience, finished]);
 
     return (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
@@ -318,7 +292,9 @@ export default function LiveTracking({
                 <div className="p-5 border-b flex justify-between items-center">
                     <div>
                         <h2 className="text-2xl font-bold">
-                            Live Order Tracking
+                            {audience === "restaurant"
+                                ? "Live Rider Tracking"
+                                : "Live Order Tracking"}
                         </h2>
 
                         <p className="text-sm text-gray-500">
@@ -337,23 +313,74 @@ export default function LiveTracking({
 
                 <div className="p-5 space-y-5">
 
-                    <div className="grid sm:grid-cols-3 gap-3">
+                    <div className={`grid sm:grid-cols-2 ${
+                        audience === "restaurant" ||
+                        (audience === "customer" && status === "READY")
+                            ? "lg:grid-cols-4"
+                            : "lg:grid-cols-3"
+                    } gap-3`}>
 
                         <div className="bg-orange-50 p-4 rounded-xl">
-                            <Clock className="text-orange-600 mb-2" />
+                            {audience === "restaurant" ? (
+                                <MapPin className="text-orange-600 mb-2" />
+                            ) : (
+                                <Clock className="text-orange-600 mb-2" />
+                            )}
 
                             <p className="text-sm text-gray-500">
-                                Estimated arrival
+                                {status === "READY"
+                                    ? "Estimated arrival at restaurant"
+                                    : "Estimated arrival"}
                             </p>
 
                             <h3 className="text-2xl font-bold">
-                                {status === "DELIVERED"
-                                    ? "Delivered"
-                                    : eta !== null
-                                        ? `${eta} min`
-                                        : "Pending"}
+                                {finished
+                                    ? status === "DELIVERED"
+                                        ? "Delivered"
+                                        : "Stopped"
+                                    : status === "READY"
+                                        ? estimatedRouteMinutes !== null
+                                            ? `${estimatedRouteMinutes} min`
+                                            : pickupEta !== null
+                                                ? `~${pickupEta} min`
+                                                : "Unavailable"
+                                        : status === "PICKED_UP"
+                                            ? estimatedRouteMinutes !== null
+                                                ? `${estimatedRouteMinutes} min`
+                                                : eta !== null
+                                                    ? `~${eta} min`
+                                                    : "Unavailable"
+                                            : "Pending"}
                             </h3>
+
+                            {(estimatedRouteMinutes !== null ||
+                             (status === "READY" && pickupEta !== null) ||
+                             (status === "PICKED_UP" && eta !== null)) && (
+                                <p className="text-xs text-gray-500 mt-1">
+                                    {roadRoute
+                                        ? "Road-route estimate; no live traffic data."
+                                        : "Approximate distance-based fallback."}
+                                </p>
+                            )}
                         </div>
+
+                        {audience === "customer" &&
+                         status === "READY" && (
+                            <div className="bg-indigo-50 p-4 rounded-xl">
+                                <Clock className="text-indigo-600 mb-2" />
+                                <p className="text-sm text-gray-500">
+                                    Final delivery estimate
+                                </p>
+                                <h3 className="text-2xl font-bold">
+                                    {eta !== null
+                                        ? `~${eta} min`
+                                        : "Unavailable"}
+                                </h3>
+                                <p className="text-xs text-gray-500 mt-1">
+                                    Distance-based estimate; no live traffic data.
+                                </p>
+                            </div>
+                        )}
 
                         <div className="bg-blue-50 p-4 rounded-xl">
                             <Bike className="text-blue-600 mb-2" />
@@ -373,6 +400,31 @@ export default function LiveTracking({
                             </p>
                         </div>
 
+                        {audience === "restaurant" && (
+                            <div className="bg-purple-50 p-4 rounded-xl">
+                                <Bike className="text-purple-600 mb-2" />
+
+                                <p className="text-sm text-gray-500">
+                                    Assigned rider
+                                </p>
+
+                                <h3 className="font-bold">
+                                    {order.rider_name ||
+                                        (riderId
+                                            ? "Rider assigned"
+                                            : "Not assigned")}
+                                </h3>
+
+                                <p className="text-xs text-gray-600 mt-1">
+                                    {status === "PICKED_UP"
+                                        ? "Order picked up"
+                                        : riderId
+                                            ? "Assigned — awaiting pickup"
+                                            : "Waiting for assignment"}
+                                </p>
+                            </div>
+                        )}
+
                         <div className="bg-green-50 p-4 rounded-xl">
 
                             {connection === "Connected" ? (
@@ -391,7 +443,34 @@ export default function LiveTracking({
                                 {connection}
                             </h3>
 
-                            {lastUpdate && (
+                            {audience === "restaurant" ? (
+                                <>
+                                    <p className={`text-xs mt-1 ${
+                                        locationIsStale
+                                            ? "text-orange-700"
+                                            : riderLocation
+                                                ? "text-green-700"
+                                                : "text-gray-500"
+                                    }`}>
+                                        {locationIsStale
+                                            ? "Location is stale"
+                                            : riderPosition
+                                                ? "Location is live"
+                                                : riderId
+                                                    ? "Waiting for rider location"
+                                                    : "Awaiting rider assignment"}
+                                    </p>
+
+                                    {hasLocationTimestamp && (
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            Last location update{" "}
+                                            {new Date(
+                                                locationLastSeen
+                                            ).toLocaleString()}
+                                        </p>
+                                    )}
+                                </>
+                            ) : lastUpdate && (
                                 <p className="text-xs text-gray-500 mt-1">
                                     Updated {lastUpdate.toLocaleTimeString()}
                                 </p>
@@ -405,92 +484,76 @@ export default function LiveTracking({
                         </div>
                     )}
 
-                    {positions.length > 0 ? (
-                        <div className="rounded-xl overflow-hidden border relative z-0">
-
-                            <MapContainer
-                                center={positions[0]}
-                                zoom={14}
-                                style={{
-                                    height: "380px",
-                                    width: "100%"
-                                }}
-                            >
-                                <TileLayer
-                                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                                    url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                                />
-
-                                <FitMap positions={positions} />
-
-                                {restaurantPosition && (
-                                    <Marker
-                                        position={restaurantPosition}
-                                        icon={restaurantIcon}
-                                    >
-                                        <Popup>
-                                            {restaurant?.name || "Restaurant"}
-                                        </Popup>
-                                    </Marker>
-                                )}
-
-                                {customerPosition && (
-                                    <Marker
-                                        position={customerPosition}
-                                        icon={customerIcon}
-                                    >
-                                        <Popup>
-                                            Delivery location
-                                        </Popup>
-                                    </Marker>
-                                )}
-
-                                {riderPosition && !finished && (
-                                    <Marker
-                                        position={riderPosition}
-                                        icon={riderIcon}
-                                    >
-                                        <Popup>
-                                            Delivery rider
-                                        </Popup>
-                                    </Marker>
-                                )}
-
-                                {riderPosition &&
-                                 targetPosition &&
-                                 !finished && (
-                                    <Polyline
-                                        positions={[
-                                            riderPosition,
-                                            targetPosition
-                                        ]}
-                                        pathOptions={{
-                                            color: "#2563eb",
-                                            weight: 4,
-                                            dashArray: "8 8"
-                                        }}
-                                    />
-                                )}
-
-                            </MapContainer>
-
-                        </div>
-                    ) : (
-                        <p className="text-gray-500">
-                            Location coordinates unavailable.
+                    {routeLoading && (
+                        <p className="text-sm text-gray-500">
+                            Loading the street route...
                         </p>
+                    )}
+
+                    {routeError && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 bg-orange-50 text-orange-800 p-3 rounded-xl text-sm">
+                            <span>
+                                {roadRoute
+                                    ? "Route refresh unavailable. Showing the last road route."
+                                    : routeError}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={retryRoute}
+                                className="rounded-lg border border-orange-300 px-3 py-1.5 font-semibold hover:bg-orange-100"
+                            >
+                                Retry route
+                            </button>
+                        </div>
+                    )}
+
+                    {roadRoute && routeMetrics && (
+                        <p className="text-sm text-gray-600">
+                            Road route: {estimatedRoadDistance} km remaining
+                            {estimatedRouteMinutes !== null
+                                ? ` · approximately ${estimatedRouteMinutes} min`
+                                : ""}
+                        </p>
+                    )}
+
+                    <RoadMap
+                        restaurant={restaurant}
+                        customer={{
+                            lat: order.delivery_lat,
+                            lng: order.delivery_lng
+                        }}
+                        rider={animatedLocation
+                            ? {
+                                ...animatedLocation,
+                                name: order.rider_name
+                            }
+                            : null}
+                        route={roadRoute}
+                        showCustomer={audience === "customer"}
+                    />
+
+                    {audience === "restaurant" &&
+                     (!riderPosition || locationIsStale) && (
+                        <div className="bg-orange-50 text-orange-800 p-3 rounded-xl text-sm">
+                            {!riderId
+                                ? "This order is waiting for rider assignment."
+                                : !riderPosition
+                                    ? "Rider location is temporarily unavailable."
+                                    : "Rider location has not updated recently."}
+                        </div>
                     )}
 
                     <div className="flex flex-wrap gap-5 text-sm text-gray-600">
                         <span>🍽️ Restaurant</span>
                         <span>🛵 Rider</span>
-                        <span>🏠 Delivery location</span>
+                        {audience !== "restaurant" && (
+                            <span>🏠 Delivery location</span>
+                        )}
                     </div>
 
                     <p className="text-xs text-gray-400">
-                        Dashed line shows direction only,
-                        not an actual road route.
-                        ETA is an estimate.
+                        The solid line follows road geometry.
+                        ETA is an estimate and is not traffic-aware.
                     </p>
 
                     <div className="border rounded-xl p-5">

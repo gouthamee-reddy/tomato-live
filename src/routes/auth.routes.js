@@ -1,5 +1,6 @@
 const express = require("express");
 const { z } = require("zod");
+const { rateLimit } = require("express-rate-limit");
 
 const prisma = require("../config/db");
 const { hashPassword, comparePassword } = require("../utils/password");
@@ -7,16 +8,50 @@ const { generateToken } = require("../utils/jwt");
 const { authenticate, authorize } = require("../middleware/auth.middleware");
 const router = express.Router();
 
+const registrationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    handler: (req, res) => {
+        res.status(429).json({
+            error: {
+                code: "REGISTRATION_RATE_LIMIT_EXCEEDED",
+                message: "Too many registration attempts. Try again later."
+            }
+        });
+    }
+});
+
+const nameSchema = z.string().trim().min(2).max(100);
+const emailSchema = z.string().trim().email().toLowerCase();
+const passwordSchema = z.string().min(8).refine(
+    value => Buffer.byteLength(value, "utf8") <= 72,
+    "Password must not exceed 72 bytes"
+);
+const phoneSchema = z.string().trim().min(7).max(24)
+    .regex(/^\+?[0-9][0-9\s().-]*$/)
+    .refine(
+        value => (value.match(/[0-9]/g) || []).length >= 7,
+        "Enter a valid phone number"
+    );
+
+function formatValidationIssues(issues) {
+    return issues.map(({ code, path, message }) => ({
+        code,
+        path,
+        message
+    }));
+}
+
 const registerSchema = z.object({
-    name: z.string().trim().min(2).max(100),
-    email: z.string().trim().email().toLowerCase(),
-    password: z.string().min(8).refine(
-        value => Buffer.byteLength(value, "utf8") <= 72,
-        "Password must not exceed 72 bytes"
-    )
+    name: nameSchema,
+    email: emailSchema,
+    phone: phoneSchema.optional(),
+    password: passwordSchema
 }).strict();
 
-router.post("/register", async (req, res) => {
+router.post("/register", registrationLimiter, async (req, res) => {
     try {
         const result = registerSchema.safeParse(req.body);
 
@@ -25,12 +60,12 @@ router.post("/register", async (req, res) => {
                 error: {
                     code: "VALIDATION_ERROR",
                     message: "Invalid registration data",
-                    details: result.error.issues
+                    details: formatValidationIssues(result.error.issues)
                 }
             });
         }
 
-        const { name, email, password } = result.data;
+        const { name, email, phone, password } = result.data;
 
         const existingUser = await prisma.user.findUnique({
             where: { email }
@@ -51,6 +86,7 @@ router.post("/register", async (req, res) => {
             data: {
                 name,
                 email,
+                phone,
                 passwordHash,
                 role: "CUSTOMER"
             },
@@ -90,6 +126,224 @@ router.post("/register", async (req, res) => {
         });
     }
 });
+
+const restaurantRegisterSchema = z.object({
+    name: nameSchema,
+    restaurantName: z.string().trim().min(2).max(120),
+    email: emailSchema,
+    phone: phoneSchema,
+    address: z.string().trim().min(5).max(500),
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
+    cuisineType: z.string().trim().min(2).max(80),
+    password: passwordSchema
+}).strict();
+
+router.post(
+    "/register/restaurant",
+    registrationLimiter,
+    async (req, res) => {
+        try {
+            const result = restaurantRegisterSchema.safeParse(req.body);
+
+            if (!result.success) {
+                return res.status(400).json({
+                    error: {
+                        code: "VALIDATION_ERROR",
+                        message: "Invalid restaurant registration data",
+                        details: formatValidationIssues(result.error.issues)
+                    }
+                });
+            }
+
+            const {
+                name,
+                restaurantName,
+                email,
+                phone,
+                address,
+                latitude,
+                longitude,
+                cuisineType,
+                password
+            } = result.data;
+            const passwordHash = await hashPassword(password);
+
+            const user = await prisma.$transaction(async tx => {
+                const createdUser = await tx.user.create({
+                    data: {
+                        name,
+                        email,
+                        phone,
+                        passwordHash,
+                        role: "RESTAURANT"
+                    },
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true
+                    }
+                });
+
+                await tx.restaurant.create({
+                    data: {
+                        userId: createdUser.id,
+                        name: restaurantName,
+                        address,
+                        latitude,
+                        longitude,
+                        cuisineType
+                    }
+                });
+
+                return createdUser;
+            });
+
+            const token = generateToken(user);
+
+            return res.status(201).json({
+                message: "Restaurant partner registration successful",
+                user,
+                token
+            });
+        } catch (error) {
+            if (error.code === "P2002") {
+                return res.status(409).json({
+                    error: {
+                        code: "EMAIL_EXISTS",
+                        message: "Email already registered"
+                    }
+                });
+            }
+
+            console.error(
+                "Restaurant registration error:",
+                error.code || error.name
+            );
+
+            return res.status(500).json({
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Restaurant registration failed"
+                }
+            });
+        }
+    }
+);
+
+const riderRegisterSchema = z.object({
+    name: nameSchema,
+    email: emailSchema,
+    phone: phoneSchema,
+    vehicleType: z.enum(["BICYCLE", "SCOOTER", "MOTORCYCLE"]),
+    vehicleRegistration: z.string().trim().max(32).optional(),
+    operatingArea: z.string().trim().min(2).max(120),
+    password: passwordSchema
+}).strict().superRefine((value, context) => {
+    if (
+        value.vehicleType !== "BICYCLE" &&
+        !value.vehicleRegistration
+    ) {
+        context.addIssue({
+            code: "custom",
+            path: ["vehicleRegistration"],
+            message: "Vehicle registration is required for this vehicle type"
+        });
+    }
+});
+
+router.post(
+    "/register/rider",
+    registrationLimiter,
+    async (req, res) => {
+        try {
+            const result = riderRegisterSchema.safeParse(req.body);
+
+            if (!result.success) {
+                return res.status(400).json({
+                    error: {
+                        code: "VALIDATION_ERROR",
+                        message: "Invalid rider registration data",
+                        details: formatValidationIssues(result.error.issues)
+                    }
+                });
+            }
+
+            const {
+                name,
+                email,
+                phone,
+                vehicleType,
+                vehicleRegistration,
+                operatingArea,
+                password
+            } = result.data;
+            const passwordHash = await hashPassword(password);
+
+            const user = await prisma.$transaction(async tx => {
+                const createdUser = await tx.user.create({
+                    data: {
+                        name,
+                        email,
+                        phone,
+                        passwordHash,
+                        role: "RIDER"
+                    },
+                    select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true
+                    }
+                });
+
+                await tx.rider.create({
+                    data: {
+                        userId: createdUser.id,
+                        vehicleType,
+                        vehicleRegistration:
+                            vehicleRegistration || null,
+                        operatingArea,
+                        isOnline: false
+                    }
+                });
+
+                return createdUser;
+            });
+
+            const token = generateToken(user);
+
+            return res.status(201).json({
+                message: "Delivery partner registration successful",
+                user,
+                token
+            });
+        } catch (error) {
+            if (error.code === "P2002") {
+                return res.status(409).json({
+                    error: {
+                        code: "EMAIL_EXISTS",
+                        message: "Email already registered"
+                    }
+                });
+            }
+
+            console.error(
+                "Rider registration error:",
+                error.code || error.name
+            );
+
+            return res.status(500).json({
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Rider registration failed"
+                }
+            });
+        }
+    }
+);
+
 const loginSchema = z.object({
     email: z.string().trim().email().toLowerCase(),
     password: z.string().min(1).refine(

@@ -2,7 +2,10 @@ const express = require("express");
 const { z } = require("zod");
 const prisma = require("../config/db");
 const { acceptOffer } = require("../services/offer.service");
-const { calculateETA } = require("../services/eta.service");
+const {
+    calculateETA,
+    calculatePickupETA
+} = require("../services/eta.service");
 const { publishOrderEvent } = require("../services/event.service");
 const {
     getRiderIdByUserId
@@ -13,7 +16,8 @@ const {
 } = require("../middleware/auth.middleware");
 
 const {
-    updateRiderLocation
+    updateRiderLocation,
+    removeRiderLocation
 } = require("../services/location.service");
 
 const router = express.Router();
@@ -22,6 +26,67 @@ const locationSchema = z.object({
     lat: z.number().min(-85.05112878).max(85.05112878),
     lng: z.number().min(-180).max(180)
 }).strict();
+
+const availabilitySchema = z.object({
+    online: z.boolean()
+}).strict();
+
+router.patch(
+    "/:id/availability",
+    authenticate,
+    authorize("RIDER"),
+    async (req, res) => {
+        const result = availabilitySchema.safeParse(req.body);
+
+        if (!result.success) {
+            return res.status(400).json({
+                error: {
+                    code: "VALIDATION_ERROR",
+                    message: "Invalid availability data"
+                }
+            });
+        }
+
+        try {
+            const riderId = await getRiderIdByUserId(req.user.id);
+
+            if (!riderId || riderId !== req.params.id) {
+                return res.status(403).json({
+                    error: {
+                        code: "FORBIDDEN",
+                        message: "You can only change your own availability"
+                    }
+                });
+            }
+
+            await prisma.rider.update({
+                where: { id: riderId },
+                data: { isOnline: result.data.online }
+            });
+
+            if (!result.data.online) {
+                await removeRiderLocation(riderId);
+            }
+
+            return res.status(200).json({
+                rider_id: riderId,
+                online: result.data.online
+            });
+        } catch (error) {
+            console.error(
+                "Rider availability update error:",
+                error.code || error.name
+            );
+
+            return res.status(503).json({
+                error: {
+                    code: "AVAILABILITY_UPDATE_FAILED",
+                    message: "Unable to update rider availability"
+                }
+            });
+        }
+    }
+);
 
 router.post(
     "/:id/location",
@@ -48,6 +113,20 @@ router.post(
                     error: {
                         code: "FORBIDDEN",
                         message: "You can only update your own location"
+                    }
+                });
+            }
+
+            const riderProfile = await prisma.rider.findUnique({
+                where: { id: riderId },
+                select: { isOnline: true }
+            });
+
+            if (!riderProfile?.isOnline) {
+                return res.status(409).json({
+                    error: {
+                        code: "RIDER_OFFLINE",
+                        message: "Go online before sharing your location"
                     }
                 });
             }
@@ -84,7 +163,14 @@ router.post(
                                 eta_minutes: calculateETA(
                                     order,
                                     location
-                                )
+                                ),
+                                eta_to_restaurant_minutes:
+                                    order.status === "READY"
+                                        ? calculatePickupETA(
+                                            order,
+                                            location
+                                        )
+                                        : null
                             }
                         )
                     )
@@ -224,6 +310,10 @@ router.post(
                     RIDER_AT_CAPACITY: {
                         status: 409,
                         message: "Rider has reached maximum capacity"
+                    },
+                    RIDER_OFFLINE: {
+                        status: 409,
+                        message: "Go online before accepting an offer"
                     }
                 };
 

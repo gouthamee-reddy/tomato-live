@@ -198,16 +198,11 @@ async function recoverDispatchOrders() {
             take: 100
         });
 
-        const timeBucket = Math.floor(Date.now() / 30000);
-
         for (const order of orders) {
 
-            await dispatchQueue.add(
-                "assign-rider",
-                { orderId: order.id },
-                {
-                    jobId: `recovery-${order.id}-${timeBucket}`
-                }
+            await scheduleDispatchRetry(
+                order.id,
+                10000
             );
         }
 

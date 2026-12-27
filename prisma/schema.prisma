@@ -39,6 +39,7 @@ model User {
   id           String   @id @default(uuid())
   name         String
   email        String   @unique
+  phone        String?
   passwordHash String
   role         Role
   createdAt    DateTime @default(now())
@@ -51,23 +52,29 @@ model User {
 }
 
 model Restaurant {
-  id        String   @id @default(uuid())
-  userId    String   @unique
-  name      String
-  latitude  Float
-  longitude Float
-  createdAt DateTime @default(now())
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  name        String
+  address     String?
+  cuisineType String?
+  latitude    Float
+  longitude   Float
+  createdAt   DateTime @default(now())
 
   user   User    @relation(fields: [userId], references: [id])
   orders Order[]
 }
 
 model Rider {
-  id          String   @id @default(uuid())
-  userId      String   @unique
-  capacity    Int      @default(2)
-  activeCount Int      @default(0)
-  createdAt   DateTime @default(now())
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  vehicleType         String?
+  vehicleRegistration String?
+  operatingArea       String?
+  isOnline            Boolean  @default(true)
+  capacity            Int      @default(2)
+  activeCount         Int      @default(0)
+  createdAt           DateTime @default(now())
 
   user   User    @relation(fields: [userId], references: [id])
   orders Order[]

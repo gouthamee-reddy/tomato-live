@@ -86,7 +86,33 @@ function calculateETA(order, riderLocation) {
     return Math.ceil(travelMinutes + pickupBuffer);
 }
 
+function calculatePickupETA(order, riderLocation) {
+
+    if (
+        order.status !== "READY" ||
+        !riderLocation ||
+        !order.riderId
+    ) {
+        return null;
+    }
+
+    const distanceToRestaurant = calculateDistance(
+        riderLocation.lat,
+        riderLocation.lng,
+        order.restaurant.latitude,
+        order.restaurant.longitude
+    );
+
+    const estimatedDistance =
+        distanceToRestaurant * ROAD_DISTANCE_FACTOR;
+
+    return Math.ceil(
+        (estimatedDistance / AVERAGE_SPEED_KMH) * 60
+    );
+}
+
 module.exports = {
     calculateDistance,
-    calculateETA
+    calculateETA,
+    calculatePickupETA
 };

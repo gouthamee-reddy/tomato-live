@@ -48,7 +48,7 @@ async function createOffer(orderId, riderId) {
             where: { id: riderId }
         });
 
-        if (!rider) {
+        if (!rider || !rider.isOnline) {
             return null;
         }
 
@@ -188,6 +188,10 @@ async function acceptOffer(offerId, riderId) {
 
         if (rider.activeCount >= rider.capacity) {
             return { error: "RIDER_AT_CAPACITY" };
+        }
+
+        if (!rider.isOnline) {
+            return { error: "RIDER_OFFLINE" };
         }
 
         const now = new Date();

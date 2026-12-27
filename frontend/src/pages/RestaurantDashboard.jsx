@@ -2,11 +2,12 @@ import { useEffect, useState, useRef } from "react";
 import {
     ChefHat, LogOut, Clock, CheckCircle,
     Package, Bike, RefreshCw, AlertCircle,
-    Loader2, IndianRupee
+    Loader2, IndianRupee, MapPin
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
 import api from "../services/api";
+import LiveTracking from "../components/LiveTracking";
 
 const money = amount =>
     Number(amount).toLocaleString("en-IN", {
@@ -36,6 +37,7 @@ export default function RestaurantDashboard() {
     const [orders, setOrders] = useState([]);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(null);
+    const [trackingOrder, setTrackingOrder] = useState(null);
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
@@ -546,6 +548,19 @@ export default function RestaurantDashboard() {
 
                                     )}
 
+                                    {order.rider_id &&
+                                     ["READY", "PICKED_UP"].includes(order.status) && (
+                                        <button
+                                            onClick={() =>
+                                                setTrackingOrder(order)
+                                            }
+                                            className="mt-3 w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-3 font-medium"
+                                        >
+                                            <MapPin size={18} />
+                                            Track Rider
+                                        </button>
+                                    )}
+
                                     {/* Cancel unpaid orders */}
 
                                     {order.status === "PLACED" &&
@@ -581,6 +596,25 @@ export default function RestaurantDashboard() {
                 </section>
 
             </main>
+
+            {trackingOrder && (
+                <LiveTracking
+                    key={trackingOrder.id}
+                    order={trackingOrder}
+                    restaurant={{
+                        id: profile?.id || trackingOrder.restaurant_id,
+                        name: profile?.name || trackingOrder.restaurant_name,
+                        latitude:
+                            profile?.latitude ??
+                            trackingOrder.restaurant_lat,
+                        longitude:
+                            profile?.longitude ??
+                            trackingOrder.restaurant_lng
+                    }}
+                    audience="restaurant"
+                    onClose={() => setTrackingOrder(null)}
+                />
+            )}
 
         </div>
 

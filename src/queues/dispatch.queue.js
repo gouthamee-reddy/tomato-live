@@ -1,6 +1,5 @@
 const { Queue } = require("bullmq");
 const Redis = require("ioredis");
-const { randomUUID } = require("crypto");
 const connection = new Redis(process.env.REDIS_URL, {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
@@ -82,7 +81,11 @@ async function scheduleDispatchRetry(
         { orderId },
         {
             delay,
-            jobId: `retry-${orderId}-${randomUUID()}`
+
+            deduplication: {
+                id: `retry-${orderId}`,
+                ttl: Math.max(delay, 1000)
+            }
         }
     );
 }

@@ -56,6 +56,78 @@ export function AuthProvider({ children }) {
     }
   }
 
+  async function register(name, email, password, phone) {
+    setLoading(true);
+
+    try {
+      const response = await api.post("/auth/register", {
+        name,
+        email,
+        password,
+        ...(phone ? { phone } : {}),
+      });
+
+      const { token, user: registeredUser } = response.data;
+
+      if (
+        !token ||
+        !registeredUser ||
+        registeredUser.role !== "CUSTOMER"
+      ) {
+        throw new Error("Invalid customer registration response");
+      }
+
+      localStorage.setItem("tomato_token", token);
+      localStorage.setItem(
+        "tomato_user",
+        JSON.stringify(registeredUser)
+      );
+      setUser(registeredUser);
+
+      return registeredUser;
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function registerPartner(role, details) {
+    const registrationEndpoints = {
+      RESTAURANT: "/auth/register/restaurant",
+      RIDER: "/auth/register/rider",
+    };
+    const endpoint = registrationEndpoints[role];
+
+    if (!endpoint) {
+      throw new Error("Unsupported partner registration type");
+    }
+
+    setLoading(true);
+
+    try {
+      const response = await api.post(endpoint, details);
+      const { token, user: registeredUser } = response.data;
+
+      if (
+        !token ||
+        !registeredUser ||
+        registeredUser.role !== role
+      ) {
+        throw new Error("Invalid partner registration response");
+      }
+
+      localStorage.setItem("tomato_token", token);
+      localStorage.setItem(
+        "tomato_user",
+        JSON.stringify(registeredUser)
+      );
+      setUser(registeredUser);
+
+      return registeredUser;
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function logout() {
     localStorage.removeItem("tomato_token");
     localStorage.removeItem("tomato_user");
@@ -68,6 +140,8 @@ export function AuthProvider({ children }) {
         user,
         loading,
         login,
+        register,
+        registerPartner,
         logout,
         isAuthenticated: Boolean(user),
       }}

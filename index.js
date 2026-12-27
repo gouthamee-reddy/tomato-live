@@ -96,6 +96,18 @@ const globalLimiter = rateLimit({
     standardHeaders: "draft-7",
     legacyHeaders: false,
 
+    skip: (req) => {
+
+        const path = req.path;
+
+        return (
+            /^\/riders(?:\/|$)/.test(path) ||
+            /^\/orders(?:\/|$)/.test(path) ||
+            path === "/payments/webhook" ||
+            /^\/eval(?:\/|$)/.test(path)
+        );
+    },
+
     handler: (req, res) => {
 
         res.status(429).json({
@@ -275,12 +287,27 @@ app.use((error, req, res, next) => {
 });
 
 
+
 // ==========================================
-// 11. START SERVER
+// 11. START SERVER AND DISPATCH WORKER
 // ==========================================
+
+if (process.env.RUN_WORKER !== "false") {
+
+    require("./src/workers/dispatch.worker");
+
+    console.log("Dispatch worker enabled");
+
+} else {
+
+    console.log("Embedded dispatch worker disabled");
+}
 
 app.listen(PORT, () => {
 
     console.log(`Server running on port ${PORT}`);
-    console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+
+    console.log(
+        `Environment: ${process.env.NODE_ENV || "development"}`
+    );
 });

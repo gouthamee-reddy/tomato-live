@@ -35,6 +35,19 @@ async function updateRiderLocation(riderId, latitude, longitude) {
     };
 }
 
+async function removeRiderLocation(riderId) {
+    const results = await redis.multi()
+        .zrem(GEO_KEY, riderId)
+        .del(lastSeenKey(riderId))
+        .exec();
+
+    for (const [error] of results) {
+        if (error) {
+            throw error;
+        }
+    }
+}
+
 async function getRiderLocation(riderId) {
 
     const [position, lastSeen] = await Promise.all([
@@ -93,6 +106,7 @@ async function findNearbyRiders(latitude, longitude, radiusKm = 3) {
 
 module.exports = {
     updateRiderLocation,
+    removeRiderLocation,
     getRiderLocation,
     findNearbyRiders
 };

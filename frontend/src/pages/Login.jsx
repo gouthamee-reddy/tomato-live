@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import {
   Utensils,
@@ -263,6 +263,16 @@ export default function Login() {
             </button>
 
           </form>
+
+          <p className="mt-6 text-center text-sm text-gray-600">
+            Don&apos;t have an account?{" "}
+            <Link
+              to="/signup"
+              className="font-semibold text-red-600 hover:text-red-700"
+            >
+              Sign up
+            </Link>
+          </p>
 
           <div className="mt-10 border-t border-gray-200 pt-6 text-center">
 

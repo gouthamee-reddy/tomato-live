@@ -9,6 +9,7 @@ import { useAuth } from "./context/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 import Login from "./pages/Login";
+import Signup from "./pages/Signup";
 import Dashboard from "./pages/Dashboard";
 import CustomerDashboard from "./pages/CustomerDashboard";
 import RestaurantDashboard from "./pages/RestaurantDashboard";
@@ -42,6 +43,8 @@ export default function App() {
       <Route path="/" element={<HomeRedirect />} />
 
       <Route path="/login" element={<Login />} />
+
+      <Route path="/signup" element={<Signup />} />
 
       <Route
         path="/customer"
