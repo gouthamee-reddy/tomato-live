@@ -183,5 +183,62 @@ router.get("/me", authenticate, async (req, res) => {
         });
     }
 });
+router.get("/profile", authenticate, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: {
+                id: req.user.id
+            },
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
 
+                restaurant: {
+                    select: {
+                        id: true,
+                        name: true,
+                        latitude: true,
+                        longitude: true
+                    }
+                },
+
+                rider: {
+                    select: {
+                        id: true,
+                        capacity: true,
+                        activeCount: true
+                    }
+                }
+            }
+        });
+
+        if (!user) {
+            return res.status(404).json({
+                error: {
+                    code: "USER_NOT_FOUND",
+                    message: "User not found"
+                }
+            });
+        }
+
+        return res.status(200).json({
+            user
+        });
+
+    } catch (error) {
+        console.error(
+            "Profile retrieval error:",
+            error.code || error.name
+        );
+
+        return res.status(500).json({
+            error: {
+                code: "INTERNAL_ERROR",
+                message: "Failed to retrieve profile"
+            }
+        });
+    }
+});
 module.exports = router;

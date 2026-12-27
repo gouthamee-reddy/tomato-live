@@ -1,7 +1,7 @@
 const redis = require("../config/redis");
 
 const WINDOW_SECONDS = 60;
-const MAX_REQUESTS = 5;
+const MAX_REQUESTS = 15;
 
 const RATE_LIMIT_SCRIPT = `
     local count = redis.call("INCR", KEYS[1])

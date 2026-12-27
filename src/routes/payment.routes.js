@@ -1,7 +1,7 @@
 const express = require("express");
 const { z } = require("zod");
 const { Prisma } = require("@prisma/client");
-
+const { authenticate, authorize } = require("../middleware/auth.middleware");
 const prisma = require("../config/db");
 const {
     verifyWebhookSignature
@@ -72,7 +72,10 @@ router.post("/webhook", async (req, res) => {
         });
     }
 
-    const event = result.data;
+    return processPayment(result.data, res);
+});
+
+async function processPayment(event, res) {
 
     try {
         const existing = await prisma.payment.findUnique({
@@ -184,6 +187,67 @@ router.post("/webhook", async (req, res) => {
             }
         });
     }
-});
+}
+router.post(
+    "/demo/:orderId",
+    authenticate,
+    authorize("CUSTOMER"),
 
+    async (req, res) => {
+
+        if (process.env.DEMO_PAYMENT_ENABLED !== "true") {
+            return res.status(404).json({
+                error: {
+                    code: "NOT_FOUND",
+                    message: "Demo payments are disabled"
+                }
+            });
+        }
+
+        try {
+            const order = await prisma.order.findFirst({
+                where: {
+                    id: req.params.orderId,
+                    customerId: req.user.id,
+                    customer: {
+                        email: "customer@tomatolive.demo"
+                    }
+                }
+            });
+
+            if (!order) {
+                return res.status(404).json({
+                    error: {
+                        code: "ORDER_NOT_FOUND",
+                        message: "Demo order not found"
+                    }
+                });
+            }
+
+            const event = {
+                id: `demo-payment-${order.id}`,
+                type: "payment.succeeded",
+                data: {
+                    order_id: order.id,
+                    amount: Number(order.total)
+                }
+            };
+
+            return await processPayment(event, res);
+
+        } catch (error) {
+            console.error(
+                "Demo payment error:",
+                error.code || error.name
+            );
+
+            return res.status(500).json({
+                error: {
+                    code: "INTERNAL_ERROR",
+                    message: "Demo payment failed"
+                }
+            });
+        }
+    }
+);
 module.exports = router;

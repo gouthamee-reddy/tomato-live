@@ -13,6 +13,7 @@ const orderRoutes = require("./src/routes/order.routes");
 const paymentRoutes = require("./src/routes/payment.routes");
 const riderRoutes = require("./src/routes/rider.routes");
 const supportRoutes = require("./src/routes/support.routes");
+const restaurantRoutes = require("./src/routes/restaurant.routes");
 
 const app = express();
 
@@ -27,7 +28,6 @@ const isProduction = process.env.NODE_ENV === "production";
 app.disable("x-powered-by");
 
 app.use(helmet());
-
 
 // ==========================================
 // 2. PROXY CONFIGURATION
@@ -169,6 +169,7 @@ app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/riders", riderRoutes);
 app.use("/api/support", supportRoutes);
+app.use("/api/restaurants", restaurantRoutes);
 
 
 // ==========================================

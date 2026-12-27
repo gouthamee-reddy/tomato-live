@@ -178,7 +178,113 @@ router.post(
         }
     }
 );
+router.get("/", authenticate, async (req, res) => {
+    try {
+        const { id, role } = req.user;
 
+        let where;
+
+        switch (role) {
+            case "CUSTOMER":
+                where = {
+                    customerId: id
+                };
+                break;
+
+            case "RESTAURANT":
+                where = {
+                    restaurant: {
+                        userId: id
+                    }
+                };
+                break;
+
+            case "RIDER":
+                where = {
+                    rider: {
+                        userId: id
+                    }
+                };
+                break;
+
+            default:
+                return res.status(403).json({
+                    error: {
+                        code: "FORBIDDEN",
+                        message: "Unsupported role"
+                    }
+                });
+        }
+
+        const orders = await prisma.order.findMany({
+            where,
+            include: {
+                restaurant: {
+                    select: {
+                        id: true,
+                        name: true,
+                        latitude: true,
+                        longitude: true
+                    }
+                },
+                customer: {
+                    select: {
+                        name: true
+                    }
+                },
+                rider: {
+                    select: {
+                        id: true,
+                        user: {
+                            select: {
+                                name: true
+                            }
+                        }
+                    }
+                }
+            },
+            orderBy: {
+                createdAt: "desc"
+            },
+            take: 100
+        });
+
+        return res.status(200).json({
+            orders: orders.map(order => ({
+                ...formatOrder(order),
+
+                restaurant_name: order.restaurant.name,
+                restaurant_lat: order.restaurant.latitude,
+                restaurant_lng: order.restaurant.longitude,
+
+                customer_name: order.customer.name,
+
+                rider_name: order.rider?.user?.name || null,
+
+                updated_at: order.updatedAt,
+                accepted_at: order.acceptedAt,
+                ready_at: order.readyAt,
+                assigned_at: order.assignedAt,
+                picked_up_at: order.pickedUpAt,
+                delivered_at: order.deliveredAt,
+                cancelled_at: order.cancelledAt
+            }))
+        });
+
+    } catch (error) {
+        console.error(
+            "Order listing error:",
+            error.code || error.name
+        );
+
+        return res.status(500).json({
+            error: {
+                code: "INTERNAL_ERROR",
+                message: "Failed to retrieve orders"
+            }
+        });
+    }
+});
 router.get("/:id", authenticate, async (req, res) => {
     try {
         const order = await prisma.order.findUnique({
