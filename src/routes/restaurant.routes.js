@@ -1,5 +1,7 @@
+
 const express = require("express");
 const prisma = require("../config/db");
+
 const {
     authenticate
 } = require("../middleware/auth.middleware");
@@ -8,21 +10,44 @@ const router = express.Router();
 
 router.get("/", authenticate, async (req, res) => {
     try {
-        const restaurants = await prisma.restaurant.findMany({
+        const featured = await prisma.restaurant.findFirst({
+            where: {
+                user: {
+                    email: "restaurant@tomatolive.demo"
+                }
+            },
             select: {
                 id: true,
                 name: true,
                 latitude: true,
-                longitude: true
+                longitude: true,
+                cuisineType: true,
+                address: true
+            }
+        });
+
+        const restaurants = await prisma.restaurant.findMany({
+            where: featured
+                ? { id: { not: featured.id } }
+                : {},
+            select: {
+                id: true,
+                name: true,
+                latitude: true,
+                longitude: true,
+                cuisineType: true,
+                address: true
             },
             orderBy: {
                 name: "asc"
             },
-            take: 100
+            take: featured ? 99 : 100
         });
 
         return res.status(200).json({
-            restaurants
+            restaurants: featured
+                ? [featured, ...restaurants]
+                : restaurants
         });
 
     } catch (error) {
