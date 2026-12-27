@@ -206,14 +206,11 @@ router.post(
 
         try {
             const order = await prisma.order.findFirst({
-                where: {
-                    id: req.params.orderId,
-                    customerId: req.user.id,
-                    customer: {
-                        email: "customer@tomatolive.demo"
-                    }
-                }
-            });
+    where: {
+        id: req.params.orderId,
+        customerId: req.user.id
+    }
+});
 
             if (!order) {
                 return res.status(404).json({
